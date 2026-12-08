@@ -1,0 +1,49 @@
+=== LAPORAN OTOMATIS PROYEK SPS LANJUT (P1 - P8) ===
+
+[P1. Beef Cuts Spoilage]
+  - k-NN (MA15, lipatan acak - BOCOOR): 98.5 +/- 0.3%
+  - LDA (MA15, lipatan acak - BOCOR): 79.0 +/- 0.7%
+  - k-NN (MA15, leave-one-cut-out JUJUR): 64.9 +/- 18.9%
+  - LDA (MA15, leave-one-cut-out JUJUR): 75.7 +/- 7.8%
+
+[P2. Pork Adulteration]
+  - k-NN (tanpa filter, 5-fold): 66.7 +/- 3.0%
+  - k-NN (SG 11,2, 5-fold): 63.3 +/- 2.8%
+  - LDA (SG 11,2, 5-fold): 68.3 +/- 2.9%
+  - LDA (SG, grouped by replicate block): 66.5 +/- 16.1%
+
+[P3. Mixed Explosives]
+  - k-NN (SG, fitur waktu, 5-fold): 60.5 +/- 5.5%
+  - LDA (SG, fitur waktu, 5-fold): 57.4 +/- 1.0%
+  - k-NN (32 bin DFT/kanal, 5-fold): 64.1 +/- 4.5%
+
+[P4. Polymer Vapour Array]
+  - Jumlah siklus (80 sampel/siklus): 47
+  - Onset terdeteksi (IDA1-S1, 4x MAD): 27 (3x=34, 6x=25)
+  - Ambang 4x MAD (dR/dt): 1.304 Ohm/s
+
+[P5. Staircase Thermal OB]
+  - LDA Fitur Mentah (450 dim, 5-fold): 100.0 +/- 0.0%
+  - LDA Turunan SG thd Tegangan (5-fold): 100.0 +/- 0.0%
+  - LDA Deskriptor DFT Tegangan (5-fold): 100.0 +/- 0.0%
+
+[P6. Calibration Drift]
+  - Total / Valid / Saturated (>1%): 419 / 413 / 6
+  - Batch 1 k-NN (Hampel+SG, 5-fold): 74.5 +/- 6.8%
+  - Batch 1 LDA (Hampel+SG, 5-fold): 96.6 +/- 3.6%
+  - Lintas Batch (Dec21 -> Apr22, LDA mentah): 47.6%
+  - Lintas Batch (Koreksi Tetrahydrofuran, LDA): 53.9%
+
+[P7. NH3/H2 Mixture Regression]
+  - NH3 LOO Ridge R^2: 0.980
+  - NH3 LOO RMSE: 14.1 ppm
+  - H2 LOO Ridge R^2: 0.995
+  - H2 LOO RMSE: 7.0 ppm
+
+[P8. Fruit & Veg Gas+NIR Fusion]
+  - Unit lengkap (Gas+NIR): 69 unit
+  - LDA Gas saja (MQ4, MQ135, TGS2602): 69.8 +/- 10.9%
+  - LDA NIR saja (6 kanal AS7263): 78.9 +/- 11.1%
+  - LDA Fusi Gas + NIR (5-fold): 77.6 +/- 12.0%
+  - k-NN Fusi Gas + NIR (5-fold): 73.9 +/- 14.3%
+
