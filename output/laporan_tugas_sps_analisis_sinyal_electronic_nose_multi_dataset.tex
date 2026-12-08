@@ -1,0 +1,147 @@
+\documentclass[11pt, a4paper]{article}
+\usepackage[a4paper, margin=2.5cm]{geometry}
+\usepackage{fontspec}
+\usepackage[english, bidi=basic, provide=*]{babel}
+\babelprovide[import, onchar=ids fonts]{english}
+\babelfont{rm}{Noto Sans}
+\usepackage{amsmath}
+\usepackage{booktabs}
+\usepackage{hyperref}
+
+\title{Analisis Karakteristik Sinyal dan Gangguan Akuisisi Multi-Dataset Electronic Nose serta Rancangan Alur Pengolahan Sinyal Berbasis Python, Rust, dan Qt}
+\author{Ahmad Rafi Maulana Al Ayyubi (NRP 2042251059) \\ Mata Kuliah: Sistem Pengolahan Sinyal \\ Departemen Teknik Instrumentasi, Fakultas Vokasi \\ Institut Teknologi Sepuluh Nopember, Surabaya}
+\date{2026}
+
+\begin{document}
+\maketitle
+
+\section{Pendahuluan}
+
+\subsection{Latar Belakang}
+Sistem \textit{electronic nose} (E-Nose) bekerja menyerupai mekanisme penciuman biologis dengan memanfaatkan larik sensor gas berselektivitas silang untuk menangkap pola respons gabungan terhadap campuran senyawa volatil. Pada sensor kemoresistif seperti oksida logam (MOS/MOX) maupun komposit polimer-karbon, perubahan resistansi tidak hanya mencerminkan kehadiran analit, tetapi juga dipengaruhi laju difusi, adsorpsi-desorpsi, kondisi suhu dan kelembapan, serta karakteristik elektronika akuisisi.
+
+Dalam praktik pengolahan sinyal digital (DSP), sinyal E-Nose memiliki perilaku yang menuntut kehati-hatian tinggi. Sinyal dapat bergerak sangat lambat selama puluhan jam seperti pada pemantauan pembusukan atau kematangan buah, berbentuk pulsa berulang seperti pada paparan uap polimer, terpotong dalam jendela singkat dengan kuantisasi kasar, atau memiliki jeda waktu pencuplikan yang tidak merata. Jika tahap pembersihan, pemilihan filter, ekstraksi fitur, dan pembagian data uji tidak disesuaikan dengan sifat fisik tersebut, hasil analisis mudah bias---mulai dari pergeseran waktu kejadian hingga akurasi model yang tampak terlalu tinggi karena kebocoran antar-sampel yang saling berdekatan.
+
+\subsection{Rumusan dan Tujuan Kajian}
+Kajian ini disusun untuk:
+\begin{itemize}
+    \item Mengidentifikasi profil sinyal dan jenis gangguan akuisisi (\textit{sample-and-hold}/HOLD, \texttt{SpikeEvents}, saturasi, kuantisasi, \textit{drift}, dan \textit{time gap}) pada delapan dataset E-Nose berdasarkan inspeksi data dan antarmuka E-Nose Signal Lab.
+    \item Merumuskan strategi pengolahan sinyal mulai dari konvolusi dan turunan, analisis frekuensi (DFT/FFT, jendela, Welch PSD, STFT), hingga perancangan filter linear dan non-linear.
+    \item Menghubungkan kualitas sinyal dan fitur dengan pengambilan keputusan (PCA, klasifikasi, regresi, serta analisis \textit{drift} antar-\textit{batch}) sekaligus meninjau arsitektur komputasi ganda Python dan Rust.
+\end{itemize}
+
+\subsection{Gambaran Delapan Dataset yang Diinspeksi}
+Delapan dataset yang dikaji mencakup rentang skala waktu, jumlah kanal, dan jenis gangguan yang sangat beragam berdasarkan inspeksi langsung pada antarmuka Manajemen Dataset.
+
+\begin{table}[ht]
+\centering
+\caption{Ringkasan delapan dataset E-Nose berdasarkan inspeksi antarmuka Manajemen Dataset.}
+\begin{tabular}{p{2.7cm}p{2.8cm}p{2.6cm}p{3.4cm}p{2.5cm}}
+\toprule
+Dataset & Sensor / Kanal Teramati & Panjang \& $f_s$ (dari inspeksi) & Gangguan Menonjol yang Terlihat & Fokus Tugas \\
+\midrule
+Beef Cuts Spoilage & 11 MOS (seri MQ) & $N = 2220$, $f_s = 0,01667\text{ Hz}$ & Tren turun panjang, fluktuasi cepat, HOLD $14,9\%\text{--}43,2\%$, \texttt{SpikeEvents} = 2 pada rekaman uji & Kualitas daging \& regresi TVC (LOCO) \\
+Pork Adulteration & 8 MOS + suhu/RH ($C = 10$) & $N = 60$, $f_s = 0,5\text{ Hz}$ & Kuantisasi kasar, HOLD tinggi ($44,4\%\text{--}79,7\%$), \texttt{SpikeEvents} = 4 pada rekaman uji & Klasifikasi 7 komposisi campuran \\
+NH$_3$/H$_2$ Gas Mixture & 10 kanal campuran gas & $N = 1501$, $f_s = 1\text{ Hz}$ & HOLD $33,1\%\text{--}44,2\%$, lonjakan tajam di akhir rekaman, \texttt{SpikeEvents} = 1 & Regresi konsentrasi NH$_3$ \& H$_2$ ($0\text{--}350\text{ ppm}$) \\
+Mixed Explosives & 6 MOX + suhu ($C = 7$) & $N = 300$, $f_s = 1\text{ Hz}$ & Transien cepat, HOLD $24,5\%\text{--}51,9\%$, \texttt{SpikeEvents} = 8, osilasi/saturasi kanal & Klasifikasi biner \& respons cepat \\
+Polymer Vapour Array & 56 komposit polimer-karbon & $N = 3800$, $f_s = 0,03333\text{ Hz}$ & Siklus paparan-pembersihan panjang ($\approx 31,7\text{ jam}$), HOLD $0,4\%$, \texttt{SpikeEvents} = 48 & Segmentasi siklus, klasifikasi \& regresi \\
+Staircase Thermal Mod. (OB) & 30 MOS $\times$ 15 tegangan pemanas & $N = 15$, $f_s = 5\text{ Hz}$ (per langkah) & Kurva puncak terhadap tegangan pemanas ($2,6\text{--}5,4\text{ V}$), HOLD rendah ($0,0\%\text{--}0,2\%$) & Klasifikasi 11 bau (9 ulangan) \\
+Calibration Chemicals & 39 kanal gas + 7 lingk. ($C = 46$) & Median $N = 1454$, $f_s = 1\text{ Hz}$ & HOLD $13,0\%\text{--}16,6\%$, \textit{spike}/saturasi, pergeseran antar-\textit{batch} (Des 2021 vs Apr 2022) & Klasifikasi 14 bahan \& analisis \textit{drift} \\
+Fruit \& Vegetable Quality & MOS (MQ-4, MQ-135, TGS2602) + 6 NIR AS7263 & Bervariasi (NIR $N = 30$, $f_s \approx 1,17\times 10^{-5}\text{ Hz}$; MOS $f_s \approx 0,015\text{ Hz}$) & Cuplikan tidak seragam, jeda antar-sesi sangat panjang, HOLD $0,0\%\text{--}60,9\%$ & Segmentasi sesi, interpolasi \& fusi MOS+NIR \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\section{Metode Pengolahan Sinyal yang Dirancang}
+
+\subsection{Pengkondisian Awal, Koreksi Baseline, dan Penanganan Gangguan}
+Sebelum fitur diekstraksi, sinyal mentah perlu diperiksa untuk memisahkan cacat akuisisi dari dinamika sensor yang sebenarnya. Perbedaan nilai awal antar-sensor dinormalisasi melalui koreksi \textit{baseline} (seperti selisih $y[n] - y_0$ atau rasio relatif $(y[n] - y_0)/y_0$ terhadap rata-rata awal $y_0$) agar kanal dengan rentang resistansi berbeda dapat dibandingkan secara adil.
+
+Untuk gangguan nilai ekstrem, perlu dibedakan antara \textit{spike} singkat dan saturasi berkepanjangan. \textit{Spike} sesaat dapat ditekan menggunakan filter non-linear berbasis urutan seperti filter median atau filter Hampel (berbasis median lokal dan \textit{Median Absolute Deviation}/MAD), sedangkan segmen yang mengalami saturasi panjang atau tidak terbaca lebih tepat ditandai sebagai data tidak valid daripada dipaksa dihaluskan. Sementara itu, pada data dengan jeda pencuplikan tidak seragam seperti \textit{Fruit/Vegetable Quality}, pemrosesan berbasis waktu seragam dilakukan setelah pemisahan sesi atau interpolasi yang sesuai agar interpretasi frekuensi tidak keliru.
+
+\subsection{Konvolusi, Penghalusan, Turunan, Korelasi Silang, dan Kompensasi Orde Satu}
+Operasi konvolusi diskret $y[n] = (x * h)[n]$ menjadi fondasi untuk meredam derau, menghitung turunan, dan mencocokkan pola. Pemilihan panjang dan bentuk kernel harus menyesuaikan skala waktu sinyal:
+\begin{itemize}
+    \item \textit{Moving average} dan \textit{Gaussian} menghaluskan fluktuasi cepat, tetapi kernel yang terlalu lebar dapat menumpulkan perubahan tajam atau memperlebar transisi.
+    \item Filter Savitzky-Golay mencocokkan polinomial lokal kuadrat terkecil sehingga mampu menghaluskan sinyal sekaligus menghitung turunan tanpa penguatan derau separah beda pusat langsung---berguna untuk menandai titik awal perubahan (\textit{onset}) pada sinyal berulang seperti \textit{polymer array}.
+    \item Korelasi silang ternormalisasi dipakai sebagai \textit{matched filter} untuk melacak kemunculan pola siklus terhadap templat acuan.
+    \item Untuk sensor yang merespons lambat dan menyerupai sistem orde satu ($\tau \frac{dy}{dt} + y = c$), estimasi dinamik $\hat{c}[n] = y[n] + \tau \frac{dy[n]}{dt}$ (dengan turunan yang terkendali) membantu mempercepat pembacaan tren awal.
+\end{itemize}
+
+\subsection{Analisis Frekuensi: DFT/FFT, Goertzel, Jendela, Welch PSD, dan STFT}
+Transisi dari domain waktu ke domain frekuensi membantu melihat komponen lambat, derau pita lebar, serta efek artefak akuisisi. Resolusi frekuensi ($\Delta f = f_s / N$) bergantung pada durasi perekaman, sedangkan \textit{zero padding} memperapat tampilan spektrum tanpa menambah informasi resolusi sejati.
+
+Untuk mengendalikan kebocoran spektral akibat pemotongan sinyal berhingga, fungsi jendela (\textit{rectangular}, Hann, Hamming, Blackman) dipilih sesuai kebutuhan kompromi lebar lobus utama dan atenuasi lobus samping. Selain FFT/DFT dan algoritma Goertzel untuk bin tertentu, Welch PSD dipakai untuk menekan variansi estimasi spektrum lewat perataan segmen bertumpang tindih, sedangkan STFT digunakan untuk memantau bagaimana kandungan frekuensi berubah seiring waktu pada rekaman panjang yang non-stasioner.
+
+\subsection{Filter Digital Linear dan Non-Linear}
+Rancangan filter dibagi menjadi pendekatan FIR berjendela (yang dapat memiliki fasa linear dengan tunda tetap $M/2$ sampel) dan IIR Butterworth (yang mencapai transisi lebih curam pada orde lebih rendah tetapi memiliki \textit{group delay} tidak merata di sekitar frekuensi potong).
+
+Pada analisis luring (\textit{offline}) yang mengandalkan fitur waktu seperti posisi puncak atau kemiringan, filter kausal searah dapat menggeser waktu kejadian; karena itu penyaringan maju-mundur fasa-nol (\texttt{filtfilt} dengan kondisi awal tunak yang tepat) menjadi pilihan utama bila kausalitas waktu nyata tidak diwajibkan. Untuk gangguan impulsif, filter median dan Hampel melengkapi filter linear karena filter linear cenderung menyebarkan energi \textit{spike} ke sampel sekitar.
+
+\subsection{Ekstraksi Fitur, Pemodelan, Validasi, dan Drift Antar-Batch}
+Sinyal yang sudah dikondisikan diringkas menjadi fitur domain waktu (seperti puncak, luas di bawah kurva, kemiringan maksimum, nilai tunak, atau energi) maupun deskriptor frekuensi/DFT, lalu distandardisasi ($z$-score) di dalam skema validasi agar tidak terjadi kebocoran informasi. Eksplorasi awal dengan PCA membantu melihat pola pengelompokan dan pencilan sebelum melatih model klasifikasi ($k$-NN, LDA) atau regresi (Ridge Regression).
+
+Evaluasi model wajib mengikuti struktur unit eksperimen (seperti \textit{Leave-One-Cut-Out} atau pengelompokan berbasis unit objek/ulangan, bukan memecah rekaman yang sama secara acak) agar estimasi performa realistis. Khusus pada pengukuran lintas waktu (\textit{batch} berbeda), penurunan akurasi menandakan adanya \textit{drift} sensor yang dapat diukur pemisahannya menggunakan koefisien \textit{silhouette} dan dikaji perbaikannya melalui gas acuan atau adaptasi domain.
+
+\section{Arsitektur Sistem dan Evaluasi Komputasi}
+
+\subsection{Integrasi Backend Python, Rust, dan Antarmuka QML}
+Agar eksperimen mudah direproduksi sekaligus cepat saat mengolah deret panjang atau operasi berulang, alur kerja disusun dengan memisahkan lapisan logika/komputasi dan antarmuka grafis QML. Implementasi Python/NumPy memudahkan eksperimen cepat dan pengujian silang, sedangkan implementasi Rust menyediakan eksekusi terkompilasi dan integrasi melalui antarmuka PyO3 serta antarmuka Qt (\texttt{cxx-qt}).
+
+Pada antarmuka yang diinspeksi, navigasi terbagi jelas menjadi lima area kerja:
+\begin{enumerate}
+    \item Manajemen Dataset (diagnostik awal saturasi, \textit{sample-and-hold}, \textit{spike}, dan pratinjau gelombang ternormalisasi),
+    \item Signal Lab: Filter \& Spektrum,
+    \item Welch PSD, STFT, Onset \& \texttt{xcorr},
+    \item Fitur, PCA, Klasifikasi \& \textit{Drift}, serta
+    \item Proyek P1--P8 untuk studi kasus terapan.
+\end{enumerate}
+
+\subsection{Kesetaraan Numerik dan Pertimbangan Kinerja}
+Nilai keluaran antara implementasi Python dan Rust diverifikasi agar konsisten dalam batas toleransi numerik yang wajar. Dari sisi waktu komputasi, operasi yang sudah memanfaatkan rutin terkompilasi/tervektorisasi di pustaka numerik Python sering kali memiliki selisih tipis dengan Rust (apalagi jika mempertimbangkan biaya konversi data antar-bahasa), sedangkan operasi iteratif per sampel seperti filter rekursif (\texttt{lfilter}/\texttt{filtfilt}) dan filter jendela geser non-linear (median dan Hampel) jauh lebih diuntungkan oleh eksekusi biner Rust.
+
+\section{Pembahasan Analitis dan Temuan Utama}
+
+\subsection{Variasi Sample-and-Hold (HOLD) dan Kuantisasi pada Diagnostik Awal}
+Inspeksi langsung pada diagnostik data mentah menunjukkan bahwa persentase pengulangan sampel berurutan (HOLD) sangat bervariasi antardataset. Pada dataset \textit{Pork Adulteration}, nilai HOLD mencapai $44,4\%\text{--}79,7\%$ per rekaman dengan langkah nilai ADC yang sempit, sedangkan pada dataset \textit{Staircase Thermal Modulation (OB)} angkanya sangat rendah ($0,0\%\text{--}0,2\%$). Tingkat HOLD yang tinggi mengindikasikan laju pembaruan nilai sensor lebih lambat daripada laju pencatatan data, sehingga fitur yang bergantung pada selisih antar-sampel berdekatan menjadi sangat sensitif terhadap efek tangga kuantisasi.
+
+\subsection{Anomali Ujung Rekaman dan Transien Multi-Kanal}
+Pada dataset NH$_3$/H$_2$ \textit{Gas Mixture} (misalnya rekaman \texttt{mix\_01\_NH3\_75\_H2\_0} dengan HOLD $39,2\%$ dan \texttt{SpikeEvents} = 1), kurva respons menunjukkan kenaikan mulus menuju puncak sekitar $t = 400\text{ detik}$ dan peluruhan bertahap, namun muncul lonjakan tajam pada ujung akhir rekaman di sekitar $t = 1500\text{ detik}$. Sementara pada \textit{Mixed Explosives} (seperti \texttt{expl\_000\_No\_explosives} dengan HOLD $36,5\%$ dan \texttt{SpikeEvents} = 8), terlihat fluktuasi tajam dan perilaku kanal yang berosilasi ekstrem sepanjang durasi $300\text{ detik}$. Temuan ini menegaskan bahwa pemotongan jendela analisis dan penapisan impulsif harus dilakukan sebelum penghitungan nilai tunak akhir atau energi sinyal.
+
+\subsection{Ketidaksamaan Laju Cuplik dan Jeda Waktu pada Fusi Multi-Modalitas}
+Pada dataset \textit{Fruit \& Vegetable Quality}, kanal optik NIR AS7263 (misalnya \texttt{Apple\_apple1\_AS7263} dengan $N = 30$ dan $f_s$ sekitar $1,17\times 10^{-5}\text{ Hz}$) memiliki lompatan stempel waktu dari $0\text{ detik}$ ke puluhan ribu hingga jutaan detik (antar-hari penyimpanan), sedangkan kanal gas MOS (MQ-4 dan MQ-135) dicuplik sekitar $0,015\text{ Hz}$ dalam sesi-sesi terpisah dengan nilai HOLD mencapai $39,4\%\text{--}60,9\%$. Menggabungkan kedua modalitas secara mentah tanpa segmentasi sesi atau penyelarasan waktu berisiko mencampur informasi fase penyimpanan yang tidak sejalan.
+
+\subsection{Keselarasan Fitur, Filter, dan Validasi Kelompok}
+Sinyal dengan puncak dan profil transien jelas cenderung cocok dengan fitur domain waktu atau turunan terhaluskan, sedangkan sinyal yang didominasi dinamika osilasi atau transien cepat dapat diuntungkan oleh representasi spektral selama jendela dan parameter dipilih dengan tepat. Selain itu, akurasi tinggi pada pembagian acak atau pada satu \textit{batch} pengukuran tidak menjamin performa saat menghadapi unit eksperimen baru atau pengukuran lintas waktu (\textit{batch} berbeda), sehingga pemisahan kelompok saat validasi (seperti LOCO atau \texttt{GroupKFold}) dan evaluasi \textit{drift} menjadi keharusan.
+
+\section{Penutup}
+
+\subsection{Kesimpulan}
+\begin{itemize}
+    \item Pengolahan sinyal E-Nose yang andal bergantung pada kesesuaian antara karakteristik fisik sinyal (skala waktu, kuantisasi, \textit{spike}, \textit{sample-and-hold}, jeda cuplik, dan \textit{drift}) dengan pilihan algoritma DSP serta skema validasinya.
+    \item Diagnostik data mentah pada delapan dataset memperlihatkan perbedaan tajam kondisi akuisisi, seperti tingkat HOLD yang mencapai $44,4\%\text{--}79,7\%$ pada dataset \textit{Pork Adulteration} dan perbedaan orde frekuensi cuplik pada fusi sensor MOS dan NIR dataset \textit{Fruit \& Vegetable Quality}.
+    \item Penggunaan antarmuka visual dan dukungan komputasi lintas bahasa (Python dan Rust) membantu mempercepat pemeriksaan gangguan data, membandingkan perilaku filter maupun fitur, serta menjaga konsistensi hasil.
+\end{itemize}
+
+\subsection{Saran}
+\begin{itemize}
+    \item Selalu sertakan pemeriksaan diagnostik awal (persentase HOLD, jumlah \texttt{SpikeEvents}, fraksi saturasi, dan distribusi interval waktu $\Delta t$) sebelum memilih filter maupun mengekstraksi fitur.
+    \item Gunakan skema validasi yang memisahkan unit eksperimen atau kelompok fisik dan uji ketahanan model terhadap variasi \textit{batch} maupun gangguan akuisisi.
+    \item Dokumentasikan seluruh parameter pemrosesan secara eksplisit agar setiap grafik, tabel, dan metrik evaluasi dapat direproduksi kembali secara konsisten.
+\end{itemize}
+
+\begin{thebibliography}{4}
+\bibitem{marco2012}
+S. Marco and A. Guti\'errez-G\'alvez, ``Signal and Data Processing for Machine Olfaction and Chemical Sensing: A Review,'' \textit{IEEE Sensors Journal}, vol. 12, no. 11, pp. 3189--3214, 2012.
+
+\bibitem{savgol1964}
+A. Savitzky and M. J. E. Golay, ``Smoothing and Differentiation of Data by Simplified Least Squares Procedures,'' \textit{Analytical Chemistry}, vol. 36, no. 8, pp. 1627--1639, 1964.
+
+\bibitem{gustafsson1996}
+F. Gustafsson, ``Determining the Initial States in Forward-Backward Filtering,'' \textit{IEEE Transactions on Signal Processing}, vol. 44, no. 4, pp. 988--992, 1996.
+
+\bibitem{vergara2012}
+A. Vergara, S. Vembu, T. Ayhan, M. A. Ryan, M. L. Homer, and R. Huerta, ``Chemical Gas Sensor Drift Compensation Using Classifier Ensembles,'' \textit{Sensors and Actuators B: Chemical}, vol. 166--167, pp. 320--329, 2012.
+\end{thebibliography}
+
+\end{document}
